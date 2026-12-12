@@ -1,0 +1,5 @@
+# Optional extras. The co-pilot runs without these; install only if you need them.
+# Local Piper voice (offline speech fallback; also needs a .onnx voice in models/)
+piper-tts
+# YOLO icon detector (only used when models/icon_detect.pt exists; pulls in PyTorch)
+ultralytics

@@ -1,4 +1,8 @@
-"""Gemini-backed action planning for the vision-guided agent loop."""
+"""Gemini-backed action planning for the vision-guided agent loop.
+
+Uses Google's current `google-genai` SDK with structured output: Gemini is given the
+Action schema and must return JSON that matches it, so replies always parse.
+"""
 
 import json
 import logging
@@ -16,7 +20,15 @@ from schema import Action, Observation, StepRecord
 logger = logging.getLogger("boot_to_browser")
 load_dotenv()
 
-_FALLBACK_ACTION = Action(action="ask_user", thought="I could not decide")
+DEFAULT_MODEL = "gemini-flash-latest"
+REQUEST_TIMEOUT_MS = 30_000
+_FALLBACK_ACTION = Action(
+    action="ask_user",
+    thought="I could not decide what to do next",
+    text="I could not work out the next step. Could you rephrase the goal?",
+)
+_client: Any | None = None
+_client_key: str | None = None
 
 
 def _strip_markdown_fence(text: str) -> str:
@@ -37,76 +49,101 @@ def _is_rate_limit(error: Exception) -> bool:
     status_code = getattr(error, "status_code", None)
     code = getattr(error, "code", None)
     message = str(error).lower()
-    return status_code == 429 or code == 429 or "429" in message or "rate limit" in message
-
-
-def _generate_once(model: Any, prompt: str, image: Image.Image) -> str:
-    """Call Gemini once with a 20-second timeout."""
-    response = model.generate_content(
-        [SYSTEM_PROMPT, prompt, image],
-        generation_config={"response_mime_type": "application/json"},
-        request_options={"timeout": 20},
+    return (
+        status_code == 429
+        or code == 429
+        or "429" in message
+        or "rate limit" in message
+        or "resource_exhausted" in message
     )
-    return str(response.text)
 
 
-def _generate(model: Any, prompt: str, image: Image.Image) -> str:
+def _get_client(api_key: str) -> Any:
+    """Create the Gemini client once and reuse it for every step."""
+    global _client, _client_key
+    if _client is None or _client_key != api_key:
+        from google import genai
+        from google.genai import types
+
+        _client = genai.Client(
+            api_key=api_key,
+            http_options=types.HttpOptions(timeout=REQUEST_TIMEOUT_MS),
+        )
+        _client_key = api_key
+    return _client
+
+
+def _generate_once(client: Any, model_name: str, prompt: str, image: Image.Image) -> str:
+    """Call Gemini once, forcing a JSON reply that matches the Action schema."""
+    from google.genai import types
+
+    response = client.models.generate_content(
+        model=model_name,
+        contents=[prompt, image],
+        config=types.GenerateContentConfig(
+            system_instruction=SYSTEM_PROMPT,
+            response_mime_type="application/json",
+            response_schema=Action,
+        ),
+    )
+    return str(response.text or "")
+
+
+def _generate(client: Any, model_name: str, prompt: str, image: Image.Image) -> str:
     """Generate content, retrying once when Gemini reports rate limiting."""
     try:
-        return _generate_once(model, prompt, image)
+        return _generate_once(client, model_name, prompt, image)
     except Exception as error:
         if not _is_rate_limit(error):
             raise
         logger.warning("Gemini rate limit encountered; retrying once")
-        time.sleep(1)
-        return _generate_once(model, prompt, image)
+        time.sleep(2)
+        return _generate_once(client, model_name, prompt, image)
 
 
 def plan(goal: str, obs: Observation, history: list[StepRecord]) -> Action:
     """Choose the next action from the goal, annotated screenshot, and history."""
     started = time.perf_counter()
     api_key = os.getenv("GEMINI_API_KEY")
-    model_name = os.getenv("GEMINI_MODEL")
+    model_name = os.getenv("GEMINI_MODEL") or DEFAULT_MODEL
 
-    if not api_key or not model_name:
-        logger.error("Gemini planner configuration is missing")
+    if not api_key or api_key == "your_key_here":
+        logger.error("GEMINI_API_KEY is missing; set it in .env")
         return _FALLBACK_ACTION.model_copy(deep=True)
 
     try:
-        import google.generativeai as genai
-
-        genai.configure(api_key=api_key)
-        model = genai.GenerativeModel(model_name)
+        client = _get_client(api_key)
         prompt = build_user_prompt(goal, obs.elements, history)
 
-        with Image.open(obs.image_path).convert("RGB") as image:
-            last_error: Exception | str = "No valid JSON response"
-            for attempt in range(2):
-                attempt_prompt = prompt
-                if attempt == 1:
-                    attempt_prompt = f"{prompt}\nPrevious response error: {last_error}"
+        with Image.open(obs.image_path) as opened:
+            image = opened.convert("RGB")
 
-                try:
-                    raw_text = _generate(model, attempt_prompt, image)
-                    cleaned = _strip_markdown_fence(raw_text)
-                    action = Action.model_validate(json.loads(cleaned))
-                    latency_ms = round((time.perf_counter() - started) * 1000)
-                    logger.info("brain.plan_latency_ms=%d", latency_ms)
-                    return action
-                except (json.JSONDecodeError, ValidationError) as error:
-                    last_error = error
-                    logger.warning(
-                        "Gemini response validation failed (attempt %d)", attempt + 1
-                    )
-                except Exception:
-                    logger.exception("Gemini planning request failed")
-                    break
+        last_error: Exception | str = "No valid JSON response"
+        for attempt in range(2):
+            attempt_prompt = prompt
+            if attempt == 1:
+                attempt_prompt = f"{prompt}\nPrevious response error: {last_error}"
 
-        latency_ms = round((time.perf_counter() - started) * 1000)
-        logger.info("brain.plan_latency_ms=%d", latency_ms)
-        return _FALLBACK_ACTION.model_copy(deep=True)
+            try:
+                raw_text = _generate(client, model_name, attempt_prompt, image)
+                cleaned = _strip_markdown_fence(raw_text)
+                action = Action.model_validate(json.loads(cleaned))
+                logger.info(
+                    "brain.plan_latency_ms=%d action=%s target=%s thought=%s",
+                    round((time.perf_counter() - started) * 1000),
+                    action.action,
+                    action.target_id,
+                    action.thought,
+                )
+                return action
+            except (json.JSONDecodeError, ValidationError) as error:
+                last_error = error
+                logger.warning("Gemini response validation failed (attempt %d)", attempt + 1)
+            except Exception:
+                logger.exception("Gemini planning request failed (model=%s)", model_name)
+                break
     except Exception:
         logger.exception("Gemini planner could not initialize")
-        latency_ms = round((time.perf_counter() - started) * 1000)
-        logger.info("brain.plan_latency_ms=%d", latency_ms)
-        return _FALLBACK_ACTION.model_copy(deep=True)
+
+    logger.info("brain.plan_latency_ms=%d", round((time.perf_counter() - started) * 1000))
+    return _FALLBACK_ACTION.model_copy(deep=True)
