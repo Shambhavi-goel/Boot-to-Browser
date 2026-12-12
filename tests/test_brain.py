@@ -207,3 +207,60 @@ def test_planner_drops_thinking_if_model_rejects_it(monkeypatch, tmp_path) -> No
 
     assert action.action == "click"
     assert planner._thinking_supported is False
+
+
+def test_planner_switches_model_when_overloaded(monkeypatch, tmp_path) -> None:
+    """503 'high demand' twice on one model: the next step uses another Flash model."""
+    import brain.planner as planner
+
+    fake = _mock_gemini(monkeypatch, [_VALID])
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-3.8-flash")
+    monkeypatch.setattr(planner.time, "sleep", lambda _seconds: None)
+    monkeypatch.setattr(planner, "_tried_models", set())
+    fake.list = lambda: [
+        SimpleNamespace(name="models/gemini-3.8-flash", supported_actions=None),
+        SimpleNamespace(name="models/gemini-3.7-flash", supported_actions=None),
+    ]
+    original = fake.generate_content
+    used: list[str] = []
+
+    def _busy(**kwargs):
+        used.append(kwargs["model"])
+        if kwargs["model"] == "gemini-3.8-flash":
+            raise _ServerError(503, "503 UNAVAILABLE. high demand")
+        return original(**kwargs)
+
+    fake.generate_content = _busy
+
+    action = plan("Submit the form", _observation(tmp_path), [])
+
+    assert action.action == "click"
+    assert used == ["gemini-3.8-flash", "gemini-3.8-flash", "gemini-3.7-flash"]
+    import os
+
+    assert os.environ["GEMINI_MODEL"] == "gemini-3.7-flash"
+
+
+def test_our_own_read_timeout_counts_as_busy() -> None:
+    """httpx ReadTimeout (our 20 s limit) is retried / switched like a 504."""
+    from brain.planner import _is_temporary_server_error
+
+    class ReadTimeout(Exception):
+        pass
+
+    assert _is_temporary_server_error(ReadTimeout("The read operation timed out"))
+    assert not _is_temporary_server_error(ValueError("bad input"))
+
+
+def test_speed_script_lists_flash_models_newest_first() -> None:
+    from scripts.gemini_speed import _flash_models
+
+    names = ["gemini-2.5-flash", "gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3.7-flash"]
+    client = SimpleNamespace(
+        models=SimpleNamespace(
+            list=lambda: [
+                SimpleNamespace(name=f"models/{n}", supported_actions=None) for n in names
+            ]
+        )
+    )
+    assert _flash_models(client) == ["gemini-3.8-flash", "gemini-3.7-flash", "gemini-2.5-flash"]
