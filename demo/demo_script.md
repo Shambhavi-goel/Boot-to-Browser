@@ -1,49 +1,66 @@
 # Three-Minute Judge Demo Script
 
+Three tasks, each kept only if it passes at least 8 out of 10 rehearsal runs
+(`python eval/run_eval.py --demo --repeat 10 --no-grounding`):
+
+1. **Wikipedia search**: reading a real website by voice
+2. **Demo form + spoken yes/no**: the safety gate
+3. **Icons page + Stop**: pixel grounding where screen readers fail, then the kill switch
+
+## Before going on stage (10 minutes)
+
+- Laptop on charger, Focus Assist on, display scale **100%**, browser zoom 100%, window maximised.
+- Phone hotspot ready; headset mic plugged in.
+- `python main.py --check` must print `OK: Gemini is ready`. If not, it says exactly what is wrong (key missing, wrong model, no internet, out of quota → switch to the backup key).
+- `python scripts/debug_grounding.py` once on the demo screen: the pointer must land on the boxes.
+- Start the co-pilot with `python main.py` and wait for "Co-pilot ready" (this also loads Whisper, which is slow the first time).
+- Backup video open in a paused player, ready to switch to.
+
 ## 0:00-0:25: Introduction
 
-"This is Boot-to-Browser: a voice-controlled co-pilot that lets a visually impaired user operate the computer from spoken goals. It does not rely on the DOM or accessibility tree. It captures the real screen, adds numbered Set-of-Mark boxes, asks the cloud reasoning model for the next action, applies safety checks, executes the action, and verifies what changed."
+"This is Boot-to-Browser, a voice co-pilot for visually impaired users. Screen readers depend on the page's code and its accessibility labels; when a button has no label, they fail. Boot-to-Browser reads the screen from pixels instead: it takes a screenshot, puts a numbered box on every control, asks Gemini which box to use, asks the user before anything risky, acts, and checks that the screen changed."
 
-## 0:25-0:50: Startup
+## 0:25-0:40: Startup (show in the backup video)
 
-"On startup, the system opens a browser, plays a readiness chime, and says 'Co-pilot ready.' I can now press F9 and speak a goal."
+"When the laptop signs in, the co-pilot starts by itself, plays a chime and says 'Co-pilot ready'. Everything after that is by voice."
 
-Press F9. Say: "Open the local demo form."
+## 0:40-1:20: Task 1: Wikipedia
 
-"The system captures the screen and planning begins. Each visible control receives a numbered box, so the model makes a grounded choice instead of guessing from the page DOM."
+Press **F9** and say: *"Open Wikipedia, search for Chandrayaan 3 and read me the first paragraph."*
 
-## 0:50-1:35: Goal execution
+While it works: "On the second screen you can see what the agent sees: the numbered boxes. It says each step out loud, so a blind user always knows what is happening."
 
-Press F9. Say: "Fill the name field with Alex and the email field with alex@example.com."
+It finishes by reading the paragraph aloud.
 
-"The agent follows observe, plan, safety gate, act, and verify repeatedly. It can click, type, scroll, press keys, wait, ask for help, or stop."
+## 1:20-2:00: Task 2: Form and safety gate
 
-Allow the agent to enter the fields. If it pauses before submitting, explain that the action is sensitive.
+Press **F9** and say: *"Open the demo form, fill in the name Bhumi Kansal and the email bhumi@example.com, then submit."*
 
-## 1:35-2:05: Confirmation moment
+It fills the fields, then asks: "Submit this form? Say yes or no."
 
-When the confirmation prompt appears, say: "Do not confirm yet."
+"Anything that submits, pays, sends or deletes needs a spoken yes. Silence or 'no' cancels it."
 
-Then say: "Now say confirm."
+Say **"Yes."** The success page shows the typed name and email.
 
-Say clearly: "Confirm."
+## 2:00-2:40: Task 3: Icons page and Stop
 
-"This is the confirmation gate. Submitting, deleting, sending, buying, or changing sensitive information requires explicit confirmation. Silence or another answer cancels the action."
+Press **F9** and say: *"Open the icons page and open settings."*
 
-If available, let the form submit and show the confirmation message.
+"None of these buttons has any text or label. A screen reader only says 'button, button, button'. Our agent recognises the gear icon from the pixels." The page shows **You opened: Settings**.
 
-## 2:05-2:30: Stop moment
+Press **F9** and say: *"Click the Pay now button."*
 
-Press F9 and start a longer goal: "Open several pages and keep moving through the browser."
+"This button is drawn on a canvas, so it does not exist in the page code at all. And because it pays, it asks first." When it asks, press **Ctrl+Shift+X** (or say **"Stop"**).
 
-After the first action begins, press **Ctrl+Shift+X**.
+It says "Stopped. Task saved." "The stop key works at any moment, even mid-sentence, and the unfinished task is saved to logs/last_task.json."
 
-"Ctrl+Shift+X is the global stop control. It also works while desktop actions or speech are running. The stop listener recognizes the spoken word 'stop,' interrupts queued speech, sets the abort flag, and prevents further actions."
+## 2:40-3:00: Results and close
 
-## 2:30-2:50: Safety and evaluation
+Show the results slide (numbers from `eval/summary.md`): tasks passed out of 10, average seconds per step.
 
-"The project also has a maximum of 20 steps, two unchanged-screen retries, three-identical-action detection, and append-only JSONL logs. Passwords and OTPs are never typed or sent to the cloud model."
+"Boot-to-Browser: from power-on to the web, by voice, safely."
 
-## 2:50-3:00: Closing
+## If something goes wrong
 
-"Evaluation covers 12 tasks, including a local form, a denied confirmation, deletion, scrolling, search, Gmail, and stopping mid-task. The evaluator records grounding accuracy, completion rate, retries, and latency. Boot-to-Browser is a safe, accessible, screen-grounded computer co-pilot."
+- A step fails once: let it retry; it replans by itself.
+- A task fails twice: "Let me show you a recorded run." Switch to the backup video calmly.
