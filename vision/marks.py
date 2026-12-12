@@ -5,13 +5,26 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from PIL import ImageDraw
+from PIL import ImageDraw, ImageFont
 
 from schema import Element, Observation
 from vision.capture import grab_screen, resize_for_model
 from vision.detect import detect_elements
 
 logger = logging.getLogger("boot_to_browser")
+LABEL_FONT_SIZE = 15
+_font: ImageFont.ImageFont | ImageFont.FreeTypeFont | None = None
+
+
+def _label_font() -> ImageFont.ImageFont | ImageFont.FreeTypeFont:
+    """Return a font large enough for the planner to read box numbers reliably."""
+    global _font
+    if _font is None:
+        try:
+            _font = ImageFont.load_default(size=LABEL_FONT_SIZE)
+        except TypeError:  # Pillow < 10.1 has no sized default font
+            _font = ImageFont.load_default()
+    return _font
 
 
 def _label_for_detection(detection: dict[str, object]) -> str:
@@ -31,8 +44,8 @@ def _number_position(
 ) -> tuple[int, int]:
     """Place a number near a box corner, away from its centre."""
     x1, y1, x2, y2 = box
-    width = max(18, len(str(number)) * 10 + 8)
-    height = 18
+    width = max(20, len(str(number)) * 10 + 8)
+    height = 20
 
     if x1 - width >= 0:
         return x1 - width, max(0, y1)
@@ -90,12 +103,13 @@ def observe() -> Observation:
             (x1, y1, x2, y2), element_id, canvas.width, canvas.height
         )
         label = str(element_id)
-        text_width = max(18, draw.textlength(label) + 8)
+        font = _label_font()
+        text_width = max(20, draw.textlength(label, font=font) + 8)
         draw.rectangle(
-            (number_x, number_y, number_x + int(text_width), number_y + 18),
+            (number_x, number_y, number_x + int(text_width), number_y + 20),
             fill=(0, 0, 0),
         )
-        draw.text((number_x + 4, number_y + 1), label, fill=(255, 255, 255))
+        draw.text((number_x + 4, number_y + 1), label, fill=(255, 255, 255), font=font)
 
         elements.append(
             Element(

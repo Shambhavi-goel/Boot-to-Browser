@@ -2,12 +2,23 @@
 
 import argparse
 import logging
+import os
+from pathlib import Path
 
-from graph import agent_graph
-from safety.killswitch import reset_abort, start_killswitch, stop_killswitch
-from safety.log import summarize_for_speech
-from voice.stt import listen_push_to_talk
-from voice.tts import play_chime, speak
+# Run from the project folder even when started by Task Scheduler (whose working
+# directory is C:\Windows\System32), so logs/, models/ and .env are found.
+os.chdir(Path(__file__).resolve().parent)
+
+from graph import RECURSION_LIMIT, agent_graph  # noqa: E402
+from safety.killswitch import (  # noqa: E402
+    is_aborted,
+    reset_abort,
+    start_killswitch,
+    stop_killswitch,
+)
+from utils.log_setup import setup_logging  # noqa: E402
+from voice.stt import listen_push_to_talk  # noqa: E402
+from voice.tts import speak  # noqa: E402
 
 logger = logging.getLogger("boot_to_browser")
 
@@ -25,7 +36,7 @@ def run_task(goal: str) -> dict[str, object]:
         "status": "running",
         "stage_latency_ms": {},
     }
-    final_state = agent_graph.invoke(initial_state)
+    final_state = agent_graph.invoke(initial_state, config={"recursion_limit": RECURSION_LIMIT})
 
     latencies: dict[str, int] = {}
     for record in final_state.get("history", []):
@@ -37,16 +48,31 @@ def run_task(goal: str) -> dict[str, object]:
         "status": final_state.get("status", "failed"),
         "steps": final_state.get("step_count", 0),
         "latencies": latencies,
+        "message": final_state.get("final_message", ""),
     }
 
 
-def _status_message(status: object) -> str:
-    """Translate a graph status into a short spoken status."""
+def _status_message(result: dict[str, object]) -> str:
+    """Translate a task result into what the co-pilot says at the end."""
+    status = result.get("status")
+    message = str(result.get("message") or "").strip()
     if status == "done":
-        return "Done"
+        return message or "Done."
+    if status == "needs_user":
+        return message or "I need your help to continue."
+    if status == "cancelled":
+        return "Okay, I cancelled that."
     if status == "aborted":
-        return "Stopped"
-    return "I'm stuck"
+        # The kill switch already said "Stopped."; only speak for the mouse fail-safe.
+        return "" if is_aborted() else "Stopped."
+    return "I'm stuck. Please try saying it a different way."
+
+
+def _announce(result: dict[str, object]) -> None:
+    """Speak the end-of-task message, if any."""
+    message = _status_message(result)
+    if message:
+        speak(message)
 
 
 def main() -> None:
@@ -54,12 +80,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Boot-to-Browser agent")
     parser.add_argument("--text", help="Run one typed goal and exit")
     args = parser.parse_args()
+    setup_logging()
 
     if args.text:
         try:
-            result = run_task(args.text)
-            speak(_status_message(result.get("status")))
-            speak(summarize_for_speech(5))
+            _announce(run_task(args.text))
         except Exception:
             logger.exception("Text task failed")
             speak("Sorry, that task failed")
@@ -68,7 +93,7 @@ def main() -> None:
     start_killswitch()
     from startup.boot import run_boot_sequence
 
-    run_boot_sequence()
+    browser = run_boot_sequence()
 
     try:
         while True:
@@ -81,14 +106,17 @@ def main() -> None:
                     speak("Goodbye")
                     return
 
-                result = run_task(goal)
-                speak(_status_message(result.get("status")))
-                speak(summarize_for_speech(5))
+                speak("Okay.", blocking=False)
+                _announce(run_task(goal))
             except Exception:
                 logger.exception("Voice task failed")
                 speak("Sorry, that task failed")
     finally:
         stop_killswitch()
+        try:
+            browser.close()
+        except Exception:
+            logger.exception("Could not close the browser")
 
 
 if __name__ == "__main__":

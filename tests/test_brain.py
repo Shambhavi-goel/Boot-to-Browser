@@ -1,6 +1,5 @@
 """Tests for prompt building and Gemini-backed planning."""
 
-import sys
 from types import SimpleNamespace
 
 from PIL import Image
@@ -17,16 +16,18 @@ class _FakeResponse:
         self.text = text
 
 
-class _FakeGenerativeModel:
-    """Gemini model mock with configurable response sequence."""
+class _FakeModels:
+    """Mock of client.models with a configurable response sequence."""
 
     def __init__(self, responses: list[str]) -> None:
         self.responses = [_FakeResponse(text) for text in responses]
         self.calls: list[list[object]] = []
+        self.configs: list[object] = []
 
-    def generate_content(self, content: list[object], **kwargs: object) -> _FakeResponse:
+    def generate_content(self, model: str, contents: list[object], config: object) -> _FakeResponse:
         """Return the next mocked response."""
-        self.calls.append(content)
+        self.calls.append(contents)
+        self.configs.append(config)
         if len(self.calls) > len(self.responses):
             return self.responses[-1]
         return self.responses[len(self.calls) - 1]
@@ -43,18 +44,15 @@ def _observation(tmp_path, elements: list[Element] | None = None) -> Observation
     )
 
 
-def _mock_gemini(monkeypatch, responses: list[str]) -> _FakeGenerativeModel:
-    """Install a mocked google.generativeai module and environment."""
+def _mock_gemini(monkeypatch, responses: list[str]) -> _FakeModels:
+    """Install a mocked google-genai client and environment."""
+    import brain.planner as planner
+
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
     monkeypatch.setenv("GEMINI_MODEL", "test-model")
-
-    fake_model = _FakeGenerativeModel(responses)
-    fake_genai = SimpleNamespace(
-        configure=lambda **kwargs: None,
-        GenerativeModel=lambda model_name: fake_model,
-    )
-    monkeypatch.setitem(sys.modules, "google.generativeai", fake_genai)
-    return fake_model
+    fake_models = _FakeModels(responses)
+    monkeypatch.setattr(planner, "_get_client", lambda _key: SimpleNamespace(models=fake_models))
+    return fake_models
 
 
 def test_build_user_prompt_is_compact() -> None:
@@ -122,4 +120,24 @@ def test_plan_total_failure_returns_ask_user(monkeypatch, tmp_path) -> None:
     action = plan("Unknown", _observation(tmp_path), [])
 
     assert action.action == "ask_user"
-    assert action.thought == "I could not decide"
+    assert action.text
+
+
+def test_plan_requests_structured_json(monkeypatch, tmp_path) -> None:
+    """Gemini is asked for JSON matching the Action schema."""
+    model = _mock_gemini(monkeypatch, ['{"thought":"Wait","action":"wait"}'])
+
+    plan("Wait", _observation(tmp_path), [])
+
+    config = model.configs[0]
+    assert config.response_mime_type == "application/json"
+    assert config.response_schema is Action
+
+
+def test_plan_without_api_key_asks_user(monkeypatch, tmp_path) -> None:
+    """A missing API key returns the safe fallback without calling Gemini."""
+    monkeypatch.setenv("GEMINI_API_KEY", "")
+
+    action = plan("Anything", _observation(tmp_path), [])
+
+    assert action.action == "ask_user"
