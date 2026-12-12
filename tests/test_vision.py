@@ -131,3 +131,35 @@ def test_letter_edges_and_icon_drawings_are_not_separate_boxes() -> None:
     described = _describe_regions(regions, texts, (1280, 720))
 
     assert [item["bbox"] for item in described] == [(10, 10, 60, 60)]
+
+
+def test_fast_ocr_reads_only_short_text() -> None:
+    """Buttons and links are read; long sentence lines are kept as 'text line' boxes."""
+    import numpy as np
+
+    from vision import ocr
+
+    boxes = [
+        np.array([[10, 10], [90, 10], [90, 30], [10, 30]]),  # short: a button
+        np.array([[10, 50], [900, 50], [900, 70], [10, 70]]),  # long: a paragraph line
+    ]
+    read: list[int] = []
+
+    class _Engine:
+        def text_detector(self, _array):
+            return boxes, 0.0
+
+        def sorted_boxes(self, found):
+            return found
+
+        def get_crop_img_list(self, _array, chosen):
+            return chosen
+
+        def text_recognizer(self, crops):
+            read.append(len(crops))
+            return [("Search", 0.95)] * len(crops), 0.0
+
+    result = ocr._fast_ocr(_Engine(), np.zeros((100, 1000, 3), dtype=np.uint8))
+
+    assert read == [1]  # only the short box was read
+    assert [item["text"] for item in result] == ["Search", "text line"]
