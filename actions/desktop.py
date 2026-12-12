@@ -51,19 +51,23 @@ def execute(action: Action, obs: Observation) -> bool:
                 logger.warning("Click action has no target id")
                 return False
             _check_aborted()
-            pyautogui.click(*centre)
+            # A short glide makes the pointer movement visible during demos.
+            pyautogui.click(*centre, duration=0.2)
 
         elif action.action == "type":
             if centre is not None:
                 _check_aborted()
-                pyautogui.click(*centre)
+                pyautogui.click(*centre, duration=0.2)
+                # Replace any text already in the field instead of appending to it.
+                pyautogui.hotkey("ctrl", "a")
             if action.text:
                 _check_aborted()
                 pyautogui.write(action.text, interval=0.05)
 
         elif action.action == "scroll":
             direction = (action.text or "down").lower()
-            amount = -600 if direction == "up" else 600
+            # pyautogui: positive scrolls up, negative scrolls down.
+            amount = 600 if direction == "up" else -600
             _check_aborted()
             pyautogui.scroll(amount)
 
@@ -88,6 +92,9 @@ def execute(action: Action, obs: Observation) -> bool:
             return False
     except AbortedError:
         raise
+    except pyautogui.FailSafeException as error:
+        # Mouse thrown into a screen corner: treat it as an emergency stop.
+        raise AbortedError("pyautogui fail-safe triggered") from error
 
     time.sleep(0.1)
     return True

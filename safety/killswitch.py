@@ -1,6 +1,12 @@
 """Thread-safe application abort state and interrupt listeners."""
 
+import logging
+import re
+import time
 from threading import Event, Lock, Thread
+
+logger = logging.getLogger("boot_to_browser")
+_STOP_WORDS = re.compile(r"\b(stop|halt|cancel)\b", re.IGNORECASE)
 
 _abort_lock = Lock()
 _aborted = False
@@ -32,7 +38,8 @@ def trigger_abort() -> None:
     try:
         from voice.tts import speak
 
-        speak("Stopped.")
+        # Non-blocking: this runs inside the keyboard hook thread.
+        speak("Stopped.", blocking=False)
     except (ImportError, AttributeError):
         pass
 
@@ -44,25 +51,33 @@ def reset_abort() -> None:
         _aborted = False
 
 
+def is_stop_command(reply: str) -> bool:
+    """Return whether a transcript is a short spoken stop command like "stop"."""
+    words = reply.strip().split()
+    return 0 < len(words) <= 4 and bool(_STOP_WORDS.search(reply))
+
+
 def _spoken_stop_listener() -> None:
-    """Listen in short chunks for the spoken word "stop"."""
+    """Keep listening for a short spoken "stop" and abort each time it is heard."""
+    try:
+        import sounddevice  # noqa: F401
+
+        from voice.stt import listen
+    except ImportError:
+        return
+
     while not _listener_stop.is_set():
         try:
-            import sounddevice  # noqa: F401
+            reply = listen()
+        except Exception:
+            logger.exception("Spoken stop listener error")
+            time.sleep(1)
+            continue
 
-            reply = ""
-            try:
-                from voice.stt import listen
-
-                reply = listen()
-            except (ImportError, TypeError):
-                return
-
-            if "stop" in reply.lower():
-                trigger_abort()
-                return
-        except ImportError:
-            return
+        if is_stop_command(reply):
+            logger.info("Spoken stop command heard: %s", reply)
+            trigger_abort()
+            time.sleep(1)
 
 
 def start_killswitch() -> None:
