@@ -5,7 +5,7 @@ from PIL import Image
 import graph
 import safety.log as action_log
 from safety.gate import confirm_with_user, needs_confirmation
-from safety.killswitch import reset_abort, trigger_abort, is_aborted
+from safety.killswitch import is_aborted, is_stop_command, reset_abort, trigger_abort
 from schema import Action, Element, Observation
 
 
@@ -103,3 +103,12 @@ def test_graph_ends_when_confirmation_denied(monkeypatch, tmp_path) -> None:
 
     assert final["status"] == "failed"
     assert final["step_count"] == 0
+
+
+def test_stop_command_detection() -> None:
+    """Only short utterances containing a stop word count as a stop command."""
+    assert is_stop_command("Stop.") is True
+    assert is_stop_command("stop it now") is True
+    assert is_stop_command("") is False
+    assert is_stop_command("Stopped.") is False
+    assert is_stop_command("search wikipedia for the nearest bus stop") is False

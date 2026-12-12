@@ -31,11 +31,12 @@ def _mock_pyautogui(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     pyautogui = SimpleNamespace(
         FAILSAFE=False,
         PAUSE=0,
-        click=lambda *args: record("click", *args),
+        click=lambda *args, **kwargs: record("click", *args),
         write=lambda *args, **kwargs: record("write", *args),
         scroll=lambda *args: record("scroll", *args),
         press=lambda *args: record("press", *args),
         hotkey=lambda *args: record("hotkey", *args),
+        FailSafeException=type("FailSafeException", (Exception,), {}),
         calls=calls,
     )
     monkeypatch.setitem(sys.modules, "pyautogui", pyautogui)
@@ -68,7 +69,19 @@ def test_type_clicks_target_then_types(monkeypatch: pytest.MonkeyPatch) -> None:
 
     assert result is True
     assert pyautogui.calls[0] == ("click", (200, 300))
-    assert pyautogui.calls[1] == ("write", ("hello",))
+    assert pyautogui.calls[1] == ("hotkey", ("ctrl", "a"))
+    assert pyautogui.calls[2] == ("write", ("hello",))
+
+
+def test_scroll_down_is_negative(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Scrolling down sends a negative amount; pyautogui treats positive as up."""
+    reset_abort()
+    pyautogui = _mock_pyautogui(monkeypatch)
+
+    execute(Action(thought="Scroll", action="scroll", text="down"), _observation())
+    execute(Action(thought="Scroll", action="scroll", text="up"), _observation())
+
+    assert pyautogui.calls == [("scroll", (-600,)), ("scroll", (600,))]
 
 
 def test_abort_stops_everything(monkeypatch: pytest.MonkeyPatch) -> None:
