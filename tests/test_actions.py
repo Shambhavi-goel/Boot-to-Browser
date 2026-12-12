@@ -121,3 +121,17 @@ def test_screen_changed() -> None:
 
     assert screen_changed(before, after) is True
     assert screen_changed(before, before.copy()) is False
+
+
+def test_screen_changed_catches_typing_but_not_cursor_blink() -> None:
+    """Small real changes count; a blinking text cursor does not."""
+    from PIL import ImageDraw
+
+    before = Image.new("RGB", (1280, 720), "white")
+    typed = before.copy()
+    ImageDraw.Draw(typed).text((500, 150), "Bhumi Kansal", fill="black", font_size=14)
+    caret = before.copy()
+    ImageDraw.Draw(caret).rectangle((500, 150, 501, 165), fill="black")
+
+    assert screen_changed(before, typed) is True
+    assert screen_changed(before, caret) is False
