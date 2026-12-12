@@ -1,11 +1,13 @@
 """Append-only JSONL logging for agent actions."""
 
 import json
+from datetime import datetime
 from pathlib import Path
 
 from schema import Action
 
 ACTION_LOG = Path("logs") / "actions.jsonl"
+LAST_TASK = Path("logs") / "last_task.json"
 
 
 def log_action(
@@ -53,3 +55,31 @@ def summarize_for_speech(n: int) -> str:
         result = "succeeded" if record.get("result") is True else "failed"
         summaries.append(f"Step {record.get('step')}: {action_name} {result}")
     return "; ".join(summaries)
+
+
+def save_task_state(goal: str, status: str, history: list[object]) -> Path:
+    """Save the stopped task (goal, step reached, steps so far) to logs/last_task.json.
+
+    This is what makes "task state preserved" true: after Stop, the goal and the
+    progress are on disk, so the user (or a later run) can see where it got to.
+    """
+    steps = []
+    for record in history:
+        action = getattr(record, "action", None)
+        steps.append(
+            {
+                "step": getattr(record, "step", None),
+                "action": action.model_dump() if action is not None else None,
+                "success": getattr(record, "success", None),
+            }
+        )
+    state = {
+        "goal": goal,
+        "status": status,
+        "steps_completed": len(steps),
+        "steps": steps,
+        "saved_at": datetime.now().isoformat(timespec="seconds"),
+    }
+    LAST_TASK.parent.mkdir(parents=True, exist_ok=True)
+    LAST_TASK.write_text(json.dumps(state, indent=2), encoding="utf-8")
+    return LAST_TASK

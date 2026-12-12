@@ -72,8 +72,11 @@ def is_yes(answer: str) -> bool:
     return bool(_YES.search(answer))
 
 
-def confirm_with_user(prompt: str) -> bool:
-    """Speak a prompt and wait up to eight seconds for a spoken yes."""
+def confirm_with_user(prompt: str, timeout: float = 8.0) -> bool:
+    """Speak a prompt and wait up to `timeout` seconds for a spoken yes.
+
+    Silence, a timeout, or any no-word means the action does NOT run.
+    """
     from voice.stt import listen
     from voice.tts import speak
 
@@ -86,7 +89,7 @@ def confirm_with_user(prompt: str) -> bool:
 
     listener = threading.Thread(target=_listen, daemon=True)
     listener.start()
-    listener.join(timeout=8.0)
+    listener.join(timeout=timeout)
 
     if listener.is_alive() or not reply:
         return False

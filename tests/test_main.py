@@ -25,6 +25,7 @@ def test_status_messages() -> None:
     assert main._status_message({"status": "cancelled"}) == "Okay, I cancelled that."
     assert main._status_message({"status": "needs_user", "message": "Sign in?"}) == "Sign in?"
     assert main._status_message({"status": "failed"}).startswith("I'm stuck")
+    assert "Task saved" in main._status_message({"status": "aborted"})
 
 
 def test_voice_loop_handles_exit(monkeypatch: pytest.MonkeyPatch) -> None:
