@@ -42,12 +42,34 @@ def _bbox(points: Any) -> tuple[int, int, int, int]:
     return min(xs), min(ys), max(xs), max(ys)
 
 
-def _fast_ocr(engine: Any, array: Any) -> list[dict[str, object]]:
-    """Find all text boxes, but only read the short ones."""
-    boxes, _ = engine.text_detector(array)
+def _find_text_boxes(engine: Any, array: Any) -> list[Any]:
+    """Find where text is, without reading it. Works with RapidOCR 1.2-1.4."""
+    import numpy as np
+
+    if hasattr(engine, "text_det"):  # RapidOCR 1.4+: official "detect only" mode
+        boxes, _ = engine(array, use_det=True, use_cls=False, use_rec=False)
+    else:  # RapidOCR 1.2-1.3
+        boxes, _ = engine.text_detector(array)
+        if boxes is not None and len(boxes):
+            boxes = engine.sorted_boxes(boxes)
     if boxes is None or len(boxes) == 0:
         return []
-    boxes = engine.sorted_boxes(boxes)
+    # Corner points must be float32 for OpenCV's crop step.
+    return [np.asarray(points, dtype=np.float32) for points in boxes]
+
+
+def _read_crops(engine: Any, crops: list[Any]) -> list[tuple[str, float]]:
+    """Read the text in already-cropped images. Works with RapidOCR 1.2-1.4."""
+    recognizer = getattr(engine, "text_rec", None) or engine.text_recognizer
+    results = recognizer(crops)[0]
+    return [(str(item[0]), float(item[1])) for item in results]
+
+
+def _fast_ocr(engine: Any, array: Any) -> list[dict[str, object]]:
+    """Find all text boxes, but only read the short ones."""
+    boxes = _find_text_boxes(engine, array)
+    if not boxes:
+        return []
 
     # Read the narrowest boxes first (buttons, links, labels), up to MAX_TEXTS_TO_READ.
     widths = [(_bbox(points)[2] - _bbox(points)[0], index) for index, points in enumerate(boxes)]
@@ -57,9 +79,8 @@ def _fast_ocr(engine: Any, array: Any) -> list[dict[str, object]]:
     readings: dict[int, tuple[str, float]] = {}
     if short_ids:
         crops = engine.get_crop_img_list(array, [boxes[i] for i in short_ids])
-        results, _ = engine.text_recognizer(crops)
-        for index, (text, confidence) in zip(short_ids, results, strict=False):
-            readings[index] = (str(text), float(confidence))
+        for index, reading in zip(short_ids, _read_crops(engine, crops), strict=False):
+            readings[index] = reading
 
     detections: list[dict[str, object]] = []
     for index, points in enumerate(boxes):

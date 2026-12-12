@@ -163,3 +163,31 @@ def test_fast_ocr_reads_only_short_text() -> None:
 
     assert read == [1]  # only the short box was read
     assert [item["text"] for item in result] == ["Search", "text line"]
+
+
+def test_fast_ocr_uses_rapidocr_14_detect_only_mode() -> None:
+    """RapidOCR 1.4 has text_det/text_rec and a detect-only call instead of text_detector."""
+    import numpy as np
+
+    from vision import ocr
+
+    calls: list[dict[str, object]] = []
+
+    class _Engine14:
+        text_det = object()
+
+        def __call__(self, _array, **kwargs):
+            calls.append(kwargs)
+            return [[[10, 10], [90, 10], [90, 30], [10, 30]]], [0.01]
+
+        def get_crop_img_list(self, _array, chosen):
+            assert chosen[0].dtype == np.float32
+            return chosen
+
+        def text_rec(self, crops):
+            return [("Search", 0.9)] * len(crops), 0.0
+
+    result = ocr._fast_ocr(_Engine14(), np.zeros((100, 200, 3), dtype=np.uint8))
+
+    assert calls == [{"use_det": True, "use_cls": False, "use_rec": False}]
+    assert [item["text"] for item in result] == ["Search"]

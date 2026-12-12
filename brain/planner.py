@@ -24,7 +24,7 @@ DEFAULT_MODEL = "gemini-flash-latest"
 # google-genai 3.x calls Gemini's "v1" API by default, where shortcut names such as
 # gemini-flash-latest do not exist. "v1beta" has them and every feature we use.
 API_VERSION = "v1beta"
-REQUEST_TIMEOUT_MS = 30_000
+REQUEST_TIMEOUT_MS = 20_000  # a healthy Flash reply takes a few seconds
 _SKIP_MODEL_WORDS = ("lite", "tts", "image", "live", "audio", "embedding", "exp", "learnlm")
 _FALLBACK_ACTION = Action(
     action="ask_user",
@@ -32,6 +32,7 @@ _FALLBACK_ACTION = Action(
     text="I could not work out the next step. Could you rephrase the goal?",
 )
 _client: Any | None = None
+_tried_models: set[str] = set()  # models that were not found or overloaded this run
 _client_key: str | None = None
 
 
@@ -90,7 +91,7 @@ def _version_key(name: str) -> tuple[int, ...]:
     return tuple(int(part) for part in re.findall(r"\d+", name.split("/")[-1])[:3])
 
 
-def pick_flash_model(client: Any) -> str | None:
+def pick_flash_model(client: Any, exclude: tuple[str, ...] = ()) -> str | None:
     """Pick the newest plain Flash model this key can use, or None.
 
     Stable models beat previews; lite, speech, image and experimental models are skipped.
@@ -103,6 +104,8 @@ def pick_flash_model(client: Any) -> str | None:
         if "flash" not in short or any(word in short for word in _SKIP_MODEL_WORDS):
             continue
         if actions and "generateContent" not in actions:
+            continue
+        if name.split("/")[-1] in exclude:
             continue
         candidates.append(name.split("/")[-1])
     if not candidates:
@@ -162,6 +165,8 @@ def _generate_once(client: Any, model_name: str, prompt: str, image: Image.Image
 
 def _is_temporary_server_error(error: Exception) -> bool:
     """Gemini was busy or too slow (HTTP 500/503/504): worth one more try."""
+    if isinstance(error, TimeoutError) or "timeout" in type(error).__name__.lower():
+        return True  # our own 30 s limit ran out (httpx ReadTimeout)
     code = getattr(error, "code", None) or getattr(error, "status_code", None)
     text = str(error).upper()
     return code in (500, 503, 504) or "DEADLINE_EXCEEDED" in text or "UNAVAILABLE" in text
@@ -224,9 +229,15 @@ def plan(goal: str, obs: Observation, history: list[StepRecord]) -> Action:
                     break  # second invalid reply: give up
                 last_error = error
             except Exception as error:
-                fallback = pick_flash_model(client) if is_model_not_found(error) else None
+                fallback = None
+                if is_model_not_found(error) or _is_temporary_server_error(error):
+                    # Name not found, or still overloaded after the retry: use another model.
+                    fallback = pick_flash_model(client, exclude=(model_name, *_tried_models))
+                    _tried_models.add(model_name)
                 if fallback and fallback != model_name:
-                    logger.warning("Model %s not found; switching to %s", model_name, fallback)
+                    logger.warning(
+                        "Model %s failed (%s); switching to %s", model_name, error, fallback
+                    )
                     os.environ["GEMINI_MODEL"] = fallback  # use it for the rest of this run
                     model_name = fallback
                     continue
