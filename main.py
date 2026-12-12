@@ -16,6 +16,7 @@ from safety.killswitch import (  # noqa: E402
     start_killswitch,
     stop_killswitch,
 )
+from safety.log import save_task_state  # noqa: E402
 from utils.log_setup import setup_logging  # noqa: E402
 from voice.stt import listen_push_to_talk  # noqa: E402
 from voice.tts import speak  # noqa: E402
@@ -37,6 +38,8 @@ def run_task(goal: str) -> dict[str, object]:
         "stage_latency_ms": {},
     }
     final_state = agent_graph.invoke(initial_state, config={"recursion_limit": RECURSION_LIMIT})
+    if final_state.get("status") == "aborted":
+        save_task_state(goal, "aborted", final_state.get("history", []))
 
     latencies: dict[str, int] = {}
     for record in final_state.get("history", []):
@@ -63,8 +66,8 @@ def _status_message(result: dict[str, object]) -> str:
     if status == "cancelled":
         return "Okay, I cancelled that."
     if status == "aborted":
-        # The kill switch already said "Stopped."; only speak for the mouse fail-safe.
-        return "" if is_aborted() else "Stopped."
+        # The kill switch already said "Stopped."; the mouse fail-safe did not.
+        return "Task saved." if is_aborted() else "Stopped. Task saved."
     return "I'm stuck. Please try saying it a different way."
 
 

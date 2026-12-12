@@ -144,3 +144,45 @@ def test_stop_command_detection() -> None:
     assert is_stop_command("") is False
     assert is_stop_command("Stopped.") is False
     assert is_stop_command("search wikipedia for the nearest bus stop") is False
+
+
+def test_confirmation_times_out_without_running(monkeypatch) -> None:
+    """If the user stays silent past the timeout, the answer is no."""
+    import time
+
+    monkeypatch.setattr("voice.tts.speak", lambda _text: None)
+    monkeypatch.setattr("voice.stt.listen", lambda: (time.sleep(1), "yes")[1])
+
+    assert confirm_with_user("Submit? Say yes or no.", timeout=0.2) is False
+
+
+def test_confirm_rejects_no_and_unrelated(monkeypatch) -> None:
+    """'No' and unrelated speech never confirm."""
+    monkeypatch.setattr("voice.tts.speak", lambda _text: None)
+    for reply in ["No.", "what's the weather", "hmm"]:
+        monkeypatch.setattr("voice.stt.listen", lambda reply=reply: reply)
+        assert confirm_with_user("Submit? Say yes or no.") is False
+
+
+def test_stop_saves_task_state(monkeypatch, tmp_path) -> None:
+    """Stopping a task writes the goal and progress to last_task.json."""
+    import json
+
+    from schema import StepRecord
+
+    monkeypatch.setattr(action_log, "LAST_TASK", tmp_path / "last_task.json")
+    history = [
+        StepRecord(
+            step=1,
+            action=Action(thought="Click search", action="click", target_id=3),
+            success=True,
+            latency_ms={"act": 10},
+        )
+    ]
+
+    path = action_log.save_task_state("Search Wikipedia", "aborted", history)
+    saved = json.loads(path.read_text(encoding="utf-8"))
+
+    assert saved["goal"] == "Search Wikipedia"
+    assert saved["steps_completed"] == 1
+    assert saved["steps"][0]["action"]["target_id"] == 3
