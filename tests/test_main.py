@@ -7,6 +7,29 @@ import pytest
 import main
 
 
+@pytest.fixture(autouse=True)
+def _gemini_ok(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Skip the real Gemini startup check in these tests."""
+    monkeypatch.setattr(main, "check_gemini", lambda: (True, "Gemini is ready"))
+
+
+def test_text_mode_stops_early_when_gemini_check_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A missing key is spoken once and no task is attempted."""
+    spoken: list[str] = []
+    ran: list[str] = []
+    monkeypatch.setattr(main, "check_gemini", lambda: (False, "Gemini key missing."))
+    monkeypatch.setattr(main, "run_task", lambda goal: ran.append(goal))
+    monkeypatch.setattr(main, "speak", lambda text, **_kwargs: spoken.append(text))
+    monkeypatch.setattr(sys, "argv", ["main.py", "--text", "Open browser"])
+
+    main.main()
+
+    assert spoken == ["Gemini key missing."]
+    assert ran == []
+
+
 def test_text_mode_runs_task_and_speaks_status(monkeypatch: pytest.MonkeyPatch) -> None:
     """The --text flag runs one task without starting voice hardware."""
     spoken: list[str] = []

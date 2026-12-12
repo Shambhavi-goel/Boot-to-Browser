@@ -88,3 +88,106 @@ def test_observe_marks_elements_and_scales_coordinates(
     assert observation.elements[0].bbox == (60, 75, 270, 165)
     assert observation.elements[0].label == "Submit"
     assert Path(observation.image_path).is_file()
+
+
+def test_filter_and_cap_drops_specks_and_panels_and_caps() -> None:
+    """Tiny boxes and screen-sized shapes go; text stays; at most max_boxes are kept."""
+    from vision.detect import _filter_and_cap
+
+    detections: list[dict[str, object]] = [
+        {"bbox": (0, 0, 5, 5), "kind": "region"},  # speck
+        {"bbox": (0, 0, 1000, 600), "kind": "region"},  # panel
+        {"bbox": (0, 100, 1000, 600), "kind": "text", "text": "long paragraph"},
+        {"bbox": (100, 10, 300, 40), "kind": "region", "text": "empty text field"},
+    ]
+    detections += [
+        {"bbox": (10, 200 + i * 30, 60, 220 + i * 30), "kind": "region"} for i in range(80)
+    ]
+
+    kept = _filter_and_cap(detections, (1280, 720), max_boxes=10)
+
+    assert len(kept) == 10
+    texts = [item.get("text") for item in kept]
+    assert "long paragraph" in texts and "empty text field" in texts
+    assert all(item["bbox"] not in {(0, 0, 5, 5), (0, 0, 1000, 600)} for item in kept)
+    # Numbered in reading order: top of the screen first.
+    rows = [(item["bbox"][1] + item["bbox"][3]) // 60 for item in kept]
+    assert rows == sorted(rows)
+
+
+def test_letter_edges_and_icon_drawings_are_not_separate_boxes() -> None:
+    """Shapes inside OCR text, and the drawing inside an icon button, are dropped."""
+    from vision.detect import _describe_regions
+
+    texts: list[dict[str, object]] = [
+        {"bbox": (100, 100, 300, 130), "kind": "text", "text": "Wireless Headphones"}
+    ]
+    regions: list[dict[str, object]] = [
+        {"bbox": (105, 103, 125, 127), "kind": "region"},  # letter "W"
+        {"bbox": (10, 10, 60, 60), "kind": "region"},  # icon button
+        {"bbox": (22, 22, 48, 48), "kind": "region"},  # its drawing
+    ]
+
+    described = _describe_regions(regions, texts, (1280, 720))
+
+    assert [item["bbox"] for item in described] == [(10, 10, 60, 60)]
+
+
+def test_fast_ocr_reads_only_short_text() -> None:
+    """Buttons and links are read; long sentence lines are kept as 'text line' boxes."""
+    import numpy as np
+
+    from vision import ocr
+
+    boxes = [
+        np.array([[10, 10], [90, 10], [90, 30], [10, 30]]),  # short: a button
+        np.array([[10, 50], [900, 50], [900, 70], [10, 70]]),  # long: a paragraph line
+    ]
+    read: list[int] = []
+
+    class _Engine:
+        def text_detector(self, _array):
+            return boxes, 0.0
+
+        def sorted_boxes(self, found):
+            return found
+
+        def get_crop_img_list(self, _array, chosen):
+            return chosen
+
+        def text_recognizer(self, crops):
+            read.append(len(crops))
+            return [("Search", 0.95)] * len(crops), 0.0
+
+    result = ocr._fast_ocr(_Engine(), np.zeros((100, 1000, 3), dtype=np.uint8))
+
+    assert read == [1]  # only the short box was read
+    assert [item["text"] for item in result] == ["Search", "text line"]
+
+
+def test_fast_ocr_uses_rapidocr_14_detect_only_mode() -> None:
+    """RapidOCR 1.4 has text_det/text_rec and a detect-only call instead of text_detector."""
+    import numpy as np
+
+    from vision import ocr
+
+    calls: list[dict[str, object]] = []
+
+    class _Engine14:
+        text_det = object()
+
+        def __call__(self, _array, **kwargs):
+            calls.append(kwargs)
+            return [[[10, 10], [90, 10], [90, 30], [10, 30]]], [0.01]
+
+        def get_crop_img_list(self, _array, chosen):
+            assert chosen[0].dtype == np.float32
+            return chosen
+
+        def text_rec(self, crops):
+            return [("Search", 0.9)] * len(crops), 0.0
+
+    result = ocr._fast_ocr(_Engine14(), np.zeros((100, 200, 3), dtype=np.uint8))
+
+    assert calls == [{"use_det": True, "use_cls": False, "use_rec": False}]
+    assert [item["text"] for item in result] == ["Search"]

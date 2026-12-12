@@ -9,6 +9,7 @@ from pathlib import Path
 # directory is C:\Windows\System32), so logs/, models/ and .env are found.
 os.chdir(Path(__file__).resolve().parent)
 
+from brain.health import check_gemini  # noqa: E402
 from graph import RECURSION_LIMIT, agent_graph  # noqa: E402
 from safety.killswitch import (  # noqa: E402
     is_aborted,
@@ -112,10 +113,22 @@ def main() -> None:
         action="store_true",
         help="with --text: act on the current screen instead of opening the co-pilot browser",
     )
+    parser.add_argument(
+        "--check", action="store_true", help="Only check the Gemini key, model and internet"
+    )
     args = parser.parse_args()
     setup_logging()
 
+    # Catch a missing key, wrong model name or no internet before the first task.
+    gemini_ok, gemini_message = check_gemini()
+    print(("OK: " if gemini_ok else "PROBLEM: ") + gemini_message)
+    if args.check:
+        raise SystemExit(0 if gemini_ok else 1)
+
     if args.text:
+        if not gemini_ok:
+            speak(gemini_message)
+            return
         _run_text_mode(args.text, open_browser=not args.no_browser)
         return
 
@@ -123,6 +136,9 @@ def main() -> None:
     from startup.boot import run_boot_sequence
 
     browser = run_boot_sequence()
+    if not gemini_ok:
+        # Keep listening (the user can still say "exit"), but say why tasks will fail.
+        speak(gemini_message)
 
     try:
         while True:
