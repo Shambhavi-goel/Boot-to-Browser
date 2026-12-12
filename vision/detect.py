@@ -55,10 +55,59 @@ def _merge_detections(detections: list[dict[str, object]]) -> list[dict[str, obj
         bbox = detection["bbox"]
         if not isinstance(bbox, tuple):
             continue
-        if any(_iou(bbox, kept["bbox"]) > 0.5 for kept in merged if isinstance(kept["bbox"], tuple)):
+        kept_boxes = [kept["bbox"] for kept in merged if isinstance(kept["bbox"], tuple)]
+        if any(_iou(bbox, kept_box) > 0.5 for kept_box in kept_boxes):
             continue
         merged.append(detection)
     return merged
+
+
+def _contains(outer: tuple[int, int, int, int], inner: tuple[int, int, int, int]) -> bool:
+    """Return whether the inner box lies (almost) entirely inside the outer box."""
+    pad = 3
+    return (
+        inner[0] >= outer[0] - pad
+        and inner[1] >= outer[1] - pad
+        and inner[2] <= outer[2] + pad
+        and inner[3] <= outer[3] + pad
+    )
+
+
+def _describe_regions(
+    regions: list[dict[str, object]],
+    texts: list[dict[str, object]],
+    image_size: tuple[int, int],
+) -> list[dict[str, object]]:
+    """Name shape-only boxes from the text inside them and drop big containers.
+
+    An outlined box with no text that is wide and short is almost always an empty
+    input field, so it is labelled "empty text field" to help the planner.
+    """
+    width, height = image_size
+    described: list[dict[str, object]] = []
+    for region in regions:
+        bbox = region["bbox"]
+        if not isinstance(bbox, tuple):
+            continue
+        x1, y1, x2, y2 = bbox
+        inside = [
+            text for text in texts
+            if isinstance(text["bbox"], tuple) and _contains(bbox, text["bbox"])
+        ]
+        # Large panels that wrap many texts are layout containers, not controls.
+        if len(inside) >= 4 and (x2 - x1) * (y2 - y1) > 0.04 * width * height:
+            continue
+
+        box_width, box_height = x2 - x1, y2 - y1
+        if inside:
+            joined = " ".join(str(text.get("text", "")) for text in inside).strip()
+            label = f"box containing: {joined[:50]}"
+        elif box_width >= 4 * box_height and 16 <= box_height <= 70:
+            label = "empty text field"
+        else:
+            label = str(region.get("kind", "region"))
+        described.append({**region, "text": label})
+    return described
 
 
 def detect_elements(img: Image.Image) -> list[dict[str, object]]:
@@ -87,7 +136,11 @@ def detect_elements(img: Image.Image) -> list[dict[str, object]]:
     else:
         detections.extend(_opencv_boxes(img))
 
-    for ocr_box in run_ocr(img):
-        detections.append({"bbox": ocr_box["bbox"], "kind": "text", "text": ocr_box["text"]})
+    texts = [
+        {"bbox": ocr_box["bbox"], "kind": "text", "text": ocr_box["text"]}
+        for ocr_box in run_ocr(img)
+    ]
+    detections = _describe_regions(detections, texts, img.size)
 
-    return _merge_detections(detections)
+    # Text first, so the readable OCR box wins when a region duplicates it.
+    return _merge_detections(texts + detections)
