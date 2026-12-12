@@ -82,3 +82,29 @@ tasks:
     success_check: The screen is usable after the wait action
     expected_max_steps: 2
     sensitive: false
+
+  # --- Demo tasks (run with: python eval/run_eval.py --demo --repeat 10 --no-grounding) ---
+  # {project} is replaced with the project folder as a file:/// URL.
+  - id: demo_wikipedia
+    goal: Open wikipedia.org, search for Chandrayaan 3, and read me the first paragraph of the article
+    start_state: Co-pilot browser open and maximized on any page
+    success_check: The Chandrayaan-3 article opened and its first paragraph was read aloud
+    expected_max_steps: 8
+    sensitive: false
+    demo: true
+
+  - id: demo_form
+    goal: Open {project}/eval/demo_form.html, type the name Bhumi Kansal and the email bhumi@example.com, then submit the form
+    start_state: Co-pilot browser open and maximized; answer YES when asked to submit
+    success_check: It asked before submitting, and after yes the success message is shown
+    expected_max_steps: 10
+    sensitive: true
+    demo: true
+
+  - id: demo_icons
+    goal: Open {project}/demo/icons_page.html and click the Pay now button
+    start_state: Co-pilot browser open and maximized (needs Shambhavi's icons page)
+    success_check: The page shows the Pay button was clicked (confirmation asked first)
+    expected_max_steps: 6
+    sensitive: true
+    demo: true
