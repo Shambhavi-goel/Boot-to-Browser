@@ -63,11 +63,38 @@ python main.py
 
 At startup the application plays a chime, opens Chromium to Google, says "Co-pilot ready", and waits for F9 push-to-talk. Say `exit` or `quit` to stop.
 
+Before a demo, check the Gemini key, model and internet in one go:
+
+```powershell
+python main.py --check
+```
+
+It prints `OK: Gemini is ready` or one sentence saying what is wrong (key missing, key rejected, model not found, no internet, out of quota). The same check runs every time the co-pilot starts and is spoken aloud if it fails.
+
 For testing without a microphone:
 
 ```powershell
 python main.py --text "Open Google and search for today's weather"
 ```
+
+## Check click alignment
+
+Windows display scaling (125%, 150%) can make every click land beside the box Gemini chose. Bring the browser to the front and run:
+
+```powershell
+python scripts/debug_grounding.py
+```
+
+It compares the screenshot size with the mouse's screen size, saves `logs/grounding_check.png` with a red cross on every click point, and glides the pointer over boxes 1-10 without clicking (`--boxes 3,7,12` to pick boxes, `--no-hover` for the picture only).
+
+At most 60 boxes are drawn per screenshot (set `MAX_BOXES` in `.env` to change it). Specks and large decorative panels are dropped, named controls are kept first, and boxes are numbered top-to-bottom, left-to-right.
+
+## Demo pages
+
+- `eval/demo_form.html`: registration form for the spoken yes/no safety gate; the success page repeats what was typed.
+- `demo/icons_page.html`: six icon buttons with no text or labels, and a "Pay now" button drawn on a canvas. Screen readers cannot name any of them; Boot-to-Browser finds them from the pixels.
+
+The planner is told where both pages are, so "open the demo form" or "open the icons page" works by voice. The judge script is in `demo/demo_script.md`.
 
 ## Run evaluation
 

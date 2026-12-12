@@ -1,8 +1,18 @@
 """Prompts for the Gemini computer-action planner."""
 
+from pathlib import Path
+
 from schema import Element, StepRecord
 
 MAX_PROMPT_ELEMENTS = 150
+PROJECT_DIR = Path(__file__).resolve().parent.parent
+
+# Local pages used in the demo. Their file:/// addresses are given to the planner so
+# the user can just say "open the icons page" instead of reading out a file path.
+LOCAL_PAGES = {
+    "demo form": PROJECT_DIR / "eval" / "demo_form.html",
+    "icons page": PROJECT_DIR / "demo" / "icons_page.html",
+}
 
 SYSTEM_PROMPT = """You operate a Windows computer for a blind user, one action at a time.
 You receive the user's goal, your recent steps, a list of numbered screen elements
@@ -33,7 +43,7 @@ Return exactly ONE next action as JSON with these fields:
 Rules:
 - Only use box numbers that appear in the element list.
 - To open a website: press "ctrl+l", then type the address with target_id null, then
-  press "enter".
+  press "enter". For the local demo pages, type the file:/// address given in the prompt.
 - Look at your recent steps. If an action did not change anything, do not repeat it;
   try a different element or approach.
 - Never type passwords or OTPs; use ask_user instead."""
@@ -71,11 +81,16 @@ def build_user_prompt(
         f"{element.id}: {_short(element.label, 80)}"
         for element in elements[:MAX_PROMPT_ELEMENTS]
     ]
+    page_lines = [
+        f"{name}: {path.as_uri()}" for name, path in LOCAL_PAGES.items() if path.is_file()
+    ]
+    pages_text = ("Local demo pages:\n" + "\n".join(page_lines) + "\n") if page_lines else ""
     history_text = "\n".join(history_lines) if history_lines else "none"
     elements_text = "\n".join(element_lines) if element_lines else "none"
 
     return (
         f"Goal: {goal}\n"
+        f"{pages_text}"
         f"Last 5 steps:\n{history_text}\n"
         f"Elements:\n{elements_text}"
     )

@@ -88,3 +88,46 @@ def test_observe_marks_elements_and_scales_coordinates(
     assert observation.elements[0].bbox == (60, 75, 270, 165)
     assert observation.elements[0].label == "Submit"
     assert Path(observation.image_path).is_file()
+
+
+def test_filter_and_cap_drops_specks_and_panels_and_caps() -> None:
+    """Tiny boxes and screen-sized shapes go; text stays; at most max_boxes are kept."""
+    from vision.detect import _filter_and_cap
+
+    detections: list[dict[str, object]] = [
+        {"bbox": (0, 0, 5, 5), "kind": "region"},  # speck
+        {"bbox": (0, 0, 1000, 600), "kind": "region"},  # panel
+        {"bbox": (0, 100, 1000, 600), "kind": "text", "text": "long paragraph"},
+        {"bbox": (100, 10, 300, 40), "kind": "region", "text": "empty text field"},
+    ]
+    detections += [
+        {"bbox": (10, 200 + i * 30, 60, 220 + i * 30), "kind": "region"} for i in range(80)
+    ]
+
+    kept = _filter_and_cap(detections, (1280, 720), max_boxes=10)
+
+    assert len(kept) == 10
+    texts = [item.get("text") for item in kept]
+    assert "long paragraph" in texts and "empty text field" in texts
+    assert all(item["bbox"] not in {(0, 0, 5, 5), (0, 0, 1000, 600)} for item in kept)
+    # Numbered in reading order: top of the screen first.
+    rows = [(item["bbox"][1] + item["bbox"][3]) // 60 for item in kept]
+    assert rows == sorted(rows)
+
+
+def test_letter_edges_and_icon_drawings_are_not_separate_boxes() -> None:
+    """Shapes inside OCR text, and the drawing inside an icon button, are dropped."""
+    from vision.detect import _describe_regions
+
+    texts: list[dict[str, object]] = [
+        {"bbox": (100, 100, 300, 130), "kind": "text", "text": "Wireless Headphones"}
+    ]
+    regions: list[dict[str, object]] = [
+        {"bbox": (105, 103, 125, 127), "kind": "region"},  # letter "W"
+        {"bbox": (10, 10, 60, 60), "kind": "region"},  # icon button
+        {"bbox": (22, 22, 48, 48), "kind": "region"},  # its drawing
+    ]
+
+    described = _describe_regions(regions, texts, (1280, 720))
+
+    assert [item["bbox"] for item in described] == [(10, 10, 60, 60)]

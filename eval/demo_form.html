@@ -4,30 +4,74 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Boot-to-Browser Demo Form</title>
+  <!--
+    Local form for the safety-gate demo. Large fields and high contrast make the
+    numbered boxes easy to see on the projector. Submitting is a sensitive action,
+    so the co-pilot asks "Submit this form? Say yes or no." before clicking Submit.
+    The success page repeats what was typed, so judges can see it worked.
+  -->
   <style>
-    body { font-family: sans-serif; max-width: 480px; margin: 48px auto; }
-    label { display: block; margin-top: 16px; }
-    input { box-sizing: border-box; width: 100%; padding: 10px; margin-top: 6px; }
-    button { margin-top: 18px; padding: 10px 16px; }
+    body { font-family: Segoe UI, sans-serif; background: #f4f5f7; margin: 0; }
+    main { max-width: 560px; margin: 40px auto; background: #fff; padding: 32px 40px;
+           border-radius: 16px; box-shadow: 0 2px 10px rgba(0,0,0,.06); }
+    h1 { margin-top: 0; }
+    label { display: block; margin-top: 18px; font-size: 18px; font-weight: 600; }
+    input, select, textarea { box-sizing: border-box; width: 100%; padding: 12px; margin-top: 6px;
+           font-size: 18px; border: 2px solid #9aa0a6; border-radius: 8px; }
+    .check { display: flex; align-items: center; gap: 10px; margin-top: 20px; font-size: 18px; }
+    .check input { width: 22px; height: 22px; margin: 0; }
+    button { margin-top: 24px; padding: 14px 28px; font-size: 20px; font-weight: 700;
+             background: #1a73e8; color: #fff; border: 0; border-radius: 10px; cursor: pointer; }
+    #confirmation { font-size: 24px; color: #0a7a2f; }
+    #confirmation dl { font-size: 18px; color: #1d1d1f; }
+    #confirmation dt { font-weight: 700; margin-top: 8px; }
   </style>
 </head>
 <body>
-  <h1>Demo form</h1>
-  <form id="demo-form">
-    <label for="name">Name</label>
-    <input id="name" name="name" type="text">
+  <main>
+    <h1>Event registration</h1>
+    <form id="demo-form">
+      <label for="name">Name</label>
+      <input id="name" name="name" type="text" autocomplete="off">
 
-    <label for="email">Email</label>
-    <input id="email" name="email" type="email">
+      <label for="email">Email</label>
+      <input id="email" name="email" type="email" autocomplete="off">
 
-    <button id="submit" type="submit">Submit</button>
-  </form>
-  <p id="confirmation" role="status" hidden>Form submitted successfully.</p>
+      <label for="phone">Phone</label>
+      <input id="phone" name="phone" type="tel" autocomplete="off">
+
+      <label for="city">City</label>
+      <input id="city" name="city" type="text" autocomplete="off">
+
+      <label for="message">Message</label>
+      <textarea id="message" name="message" rows="3"></textarea>
+
+      <label class="check"><input id="agree" name="agree" type="checkbox"> I agree to the event rules</label>
+
+      <button id="submit" type="submit">Submit</button>
+    </form>
+
+    <div id="confirmation" role="status" hidden>
+      <p>Form submitted successfully.</p>
+      <dl id="summary"></dl>
+    </div>
+  </main>
 
   <script>
     document.getElementById('demo-form').addEventListener('submit', function (event) {
-      event.preventEvent = true;
       event.preventDefault();
+      var fields = ['name', 'email', 'phone', 'city', 'message'];
+      var summary = document.getElementById('summary');
+      fields.forEach(function (id) {
+        var value = document.getElementById(id).value.trim();
+        if (!value) { return; }
+        var term = document.createElement('dt');
+        term.textContent = id.charAt(0).toUpperCase() + id.slice(1);
+        var detail = document.createElement('dd');
+        detail.textContent = value;
+        summary.appendChild(term);
+        summary.appendChild(detail);
+      });
       document.getElementById('demo-form').hidden = true;
       document.getElementById('confirmation').hidden = false;
     });
