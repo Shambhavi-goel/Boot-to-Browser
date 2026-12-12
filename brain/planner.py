@@ -21,7 +21,11 @@ logger = logging.getLogger("boot_to_browser")
 load_dotenv()
 
 DEFAULT_MODEL = "gemini-flash-latest"
+# google-genai 3.x calls Gemini's "v1" API by default, where shortcut names such as
+# gemini-flash-latest do not exist. "v1beta" has them and every feature we use.
+API_VERSION = "v1beta"
 REQUEST_TIMEOUT_MS = 30_000
+_SKIP_MODEL_WORDS = ("lite", "tts", "image", "live", "audio", "embedding", "exp", "learnlm")
 _FALLBACK_ACTION = Action(
     action="ask_user",
     thought="I could not decide what to do next",
@@ -67,36 +71,113 @@ def _get_client(api_key: str) -> Any:
 
         _client = genai.Client(
             api_key=api_key,
-            http_options=types.HttpOptions(timeout=REQUEST_TIMEOUT_MS),
+            http_options=types.HttpOptions(api_version=API_VERSION, timeout=REQUEST_TIMEOUT_MS),
         )
         _client_key = api_key
     return _client
 
 
-def _generate_once(client: Any, model_name: str, prompt: str, image: Image.Image) -> str:
-    """Call Gemini once, forcing a JSON reply that matches the Action schema."""
+def is_model_not_found(error: Exception) -> bool:
+    """Return whether Gemini rejected the model name (HTTP 404)."""
+    code = getattr(error, "code", None) or getattr(error, "status_code", None)
+    return code == 404 or "not found" in str(error).lower()
+
+
+def _version_key(name: str) -> tuple[int, ...]:
+    """Turn 'models/gemini-2.5-flash' into (2, 5) so newer models sort higher."""
+    import re
+
+    return tuple(int(part) for part in re.findall(r"\d+", name.split("/")[-1])[:3])
+
+
+def pick_flash_model(client: Any) -> str | None:
+    """Pick the newest plain Flash model this key can use, or None.
+
+    Stable models beat previews; lite, speech, image and experimental models are skipped.
+    """
+    candidates: list[str] = []
+    for model in client.models.list():
+        name = str(getattr(model, "name", "") or "")
+        short = name.split("/")[-1].lower()
+        actions = getattr(model, "supported_actions", None) or []
+        if "flash" not in short or any(word in short for word in _SKIP_MODEL_WORDS):
+            continue
+        if actions and "generateContent" not in actions:
+            continue
+        candidates.append(name.split("/")[-1])
+    if not candidates:
+        return None
+    candidates.sort(key=lambda name: ("preview" not in name, _version_key(name)), reverse=True)
+    return candidates[0]
+
+
+# Gemini 3 models "think" before answering. For picking one click that took 20-30 s
+# a step and hit timeouts, so thinking is kept low (GEMINI_THINKING=minimal/low/medium/high).
+THINKING_LEVEL = os.getenv("GEMINI_THINKING", "low").strip().upper()
+_thinking_supported = True
+
+
+def _thinking_config(model_name: str) -> Any | None:
+    """Return the thinking setting for this model, or None to use Gemini's default."""
     from google.genai import types
 
-    response = client.models.generate_content(
-        model=model_name,
-        contents=[prompt, image],
-        config=types.GenerateContentConfig(
-            system_instruction=SYSTEM_PROMPT,
-            response_mime_type="application/json",
-            response_schema=Action,
-        ),
-    )
-    return str(response.text or "")
+    if not _thinking_supported or not THINKING_LEVEL:
+        return None
+    if "gemini-2" in model_name:
+        # Gemini 2.x uses a token budget instead of levels; 0 turns thinking off.
+        return types.ThinkingConfig(thinking_budget=0)
+    return types.ThinkingConfig(thinking_level=THINKING_LEVEL)
+
+
+def _generate_once(client: Any, model_name: str, prompt: str, image: Image.Image) -> str:
+    """Call Gemini once, forcing a JSON reply that matches the Action schema."""
+    global _thinking_supported
+    from google.genai import types
+
+    def _call(thinking: Any | None) -> str:
+        response = client.models.generate_content(
+            model=model_name,
+            contents=[prompt, image],
+            config=types.GenerateContentConfig(
+                system_instruction=SYSTEM_PROMPT,
+                response_mime_type="application/json",
+                response_schema=Action,
+                thinking_config=thinking,
+            ),
+        )
+        return str(response.text or "")
+
+    thinking = _thinking_config(model_name)
+    try:
+        return _call(thinking)
+    except Exception as error:
+        code = getattr(error, "code", None) or getattr(error, "status_code", None)
+        if thinking is None or code != 400 or "think" not in str(error).lower():
+            raise
+        # This model does not accept the thinking setting: stop sending it.
+        logger.warning("Model %s rejected the thinking setting; using its default", model_name)
+        _thinking_supported = False
+        return _call(None)
+
+
+def _is_temporary_server_error(error: Exception) -> bool:
+    """Gemini was busy or too slow (HTTP 500/503/504): worth one more try."""
+    code = getattr(error, "code", None) or getattr(error, "status_code", None)
+    text = str(error).upper()
+    return code in (500, 503, 504) or "DEADLINE_EXCEEDED" in text or "UNAVAILABLE" in text
 
 
 def _generate(client: Any, model_name: str, prompt: str, image: Image.Image) -> str:
-    """Generate content, retrying once when Gemini reports rate limiting."""
+    """Generate content, retrying once when Gemini is rate limited, busy or too slow."""
     try:
         return _generate_once(client, model_name, prompt, image)
     except Exception as error:
-        if not _is_rate_limit(error):
+        if _is_rate_limit(error):
+            logger.warning("Gemini rate limit encountered; retrying once")
+        elif _is_temporary_server_error(error):
+            logger.warning("Gemini was busy or timed out (%s); retrying once", error)
+        else:
             raise
-        logger.warning("Gemini rate limit encountered; retrying once")
         time.sleep(2)
         return _generate_once(client, model_name, prompt, image)
 
@@ -118,10 +199,11 @@ def plan(goal: str, obs: Observation, history: list[StepRecord]) -> Action:
         with Image.open(obs.image_path) as opened:
             image = opened.convert("RGB")
 
-        last_error: Exception | str = "No valid JSON response"
-        for attempt in range(2):
+        last_error: Exception | str | None = None
+        # Up to 2 tries for a valid reply, plus 1 extra if the model name has to change.
+        for attempt in range(3):
             attempt_prompt = prompt
-            if attempt == 1:
+            if last_error is not None:
                 attempt_prompt = f"{prompt}\nPrevious response error: {last_error}"
 
             try:
@@ -137,9 +219,17 @@ def plan(goal: str, obs: Observation, history: list[StepRecord]) -> Action:
                 )
                 return action
             except (json.JSONDecodeError, ValidationError) as error:
-                last_error = error
                 logger.warning("Gemini response validation failed (attempt %d)", attempt + 1)
-            except Exception:
+                if last_error is not None:
+                    break  # second invalid reply: give up
+                last_error = error
+            except Exception as error:
+                fallback = pick_flash_model(client) if is_model_not_found(error) else None
+                if fallback and fallback != model_name:
+                    logger.warning("Model %s not found; switching to %s", model_name, fallback)
+                    os.environ["GEMINI_MODEL"] = fallback  # use it for the rest of this run
+                    model_name = fallback
+                    continue
                 logger.exception("Gemini planning request failed (model=%s)", model_name)
                 break
     except Exception:

@@ -11,7 +11,7 @@ import os
 
 from dotenv import load_dotenv
 
-from brain.planner import DEFAULT_MODEL
+from brain.planner import API_VERSION, DEFAULT_MODEL, is_model_not_found, pick_flash_model
 
 logger = logging.getLogger("boot_to_browser")
 CHECK_TIMEOUT_MS = 10_000
@@ -48,10 +48,12 @@ def _explain(error: Exception, model_name: str) -> str:
     code = getattr(error, "code", None) or getattr(error, "status_code", None)
     text = str(error).lower()
     if code == 404 or "not found" in text:
-        return (
-            f"Gemini model {model_name} was not found. "
-            "Leave GEMINI_MODEL blank in .env to use the default."
-        )
+        if os.getenv("GEMINI_MODEL"):
+            return (
+                f"Gemini model {model_name} was not found. "
+                "Leave GEMINI_MODEL blank in .env to use the default."
+            )
+        return "No Gemini Flash model is available to this API key. Check the key in AI Studio."
     if code in (401, 403) or "api key not valid" in text or "permission" in text:
         return "The Gemini API key was rejected. Check GEMINI_API_KEY in .env."
     if code == 429 or "resource_exhausted" in text or "quota" in text:
@@ -76,9 +78,20 @@ def check_gemini() -> tuple[bool, str]:
 
         client = genai.Client(
             api_key=api_key,
-            http_options=types.HttpOptions(timeout=CHECK_TIMEOUT_MS),
+            http_options=types.HttpOptions(api_version=API_VERSION, timeout=CHECK_TIMEOUT_MS),
         )
-        client.models.get(model=model_name)
+        try:
+            client.models.get(model=model_name)
+        except Exception as error:
+            if not is_model_not_found(error):
+                raise
+            # The name is wrong or retired: switch to the newest Flash model instead.
+            fallback = pick_flash_model(client)
+            if not fallback:
+                raise
+            logger.warning("Model %s not found; using %s", model_name, fallback)
+            os.environ["GEMINI_MODEL"] = fallback  # the planner reads this on every step
+            return True, f"Gemini is ready, using {fallback} because {model_name} was not found."
     except Exception as error:  # every failure becomes a spoken sentence
         logger.warning("Gemini startup check failed: %r", error)
         return False, _explain(error, model_name)
