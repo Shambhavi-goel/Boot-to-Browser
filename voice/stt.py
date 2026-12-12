@@ -1,6 +1,7 @@
 """Microphone speech-to-text using a cached Faster-Whisper model."""
 
 import logging
+import os
 import time
 from typing import Any
 
@@ -11,13 +12,32 @@ _model: Any | None = None
 
 
 def _get_model() -> Any:
-    """Load the CPU Faster-Whisper base model once and cache it."""
+    """Load the Faster-Whisper model once and cache it.
+
+    WHISPER_DEVICE=cpu (default) works everywhere. WHISPER_DEVICE=cuda uses an NVIDIA GPU
+    and needs CUDA 12 + cuDNN 9 installed; if loading fails we fall back to the CPU.
+    """
     global _model
     if _model is None:
         from faster_whisper import WhisperModel
 
-        _model = WhisperModel("base", device="cpu", compute_type="int8")
+        model_size = os.getenv("WHISPER_MODEL", "base")
+        device = os.getenv("WHISPER_DEVICE", "cpu").lower()
+        if device == "cuda":
+            try:
+                _model = WhisperModel(model_size, device="cuda", compute_type="float16")
+                logger.info("Whisper %s loaded on GPU", model_size)
+                return _model
+            except Exception:
+                logger.exception("Could not load Whisper on GPU; using CPU")
+        _model = WhisperModel(model_size, device="cpu", compute_type="int8")
+        logger.info("Whisper %s loaded on CPU", model_size)
     return _model
+
+
+def preload() -> None:
+    """Load the speech model now, so the first command is not slow."""
+    _get_model()
 
 
 def listen() -> str:

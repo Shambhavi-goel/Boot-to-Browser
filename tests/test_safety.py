@@ -4,16 +4,48 @@ from PIL import Image
 
 import graph
 import safety.log as action_log
-from safety.gate import confirm_with_user, needs_confirmation
+from safety.gate import build_prompt, confirm_with_user, is_yes, needs_confirmation
 from safety.killswitch import is_aborted, is_stop_command, reset_abort, trigger_abort
 from schema import Action, Element, Observation
 
 
+def _obs_with(label: str) -> Observation:
+    """Observation containing one element with the given label."""
+    return Observation(
+        image_path="unused.png",
+        elements=[Element(id=1, bbox=(0, 0, 10, 10), label=label)],
+        screen_size=(100, 100),
+    )
+
+
 def test_sensitive_keyword_detection() -> None:
-    """Sensitive flags and confirmation keywords require confirmation."""
-    assert needs_confirmation(Action(thought="Delete files", action="press")) is True
-    assert needs_confirmation(Action(thought="Do normal task", action="click", is_sensitive=True)) is True
+    """Sensitive flags, sensitive button labels and typed text require confirmation."""
+    flagged = Action(thought="Do normal task", action="click", is_sensitive=True)
+    assert needs_confirmation(flagged) is True
+    submit = Action(thought="Clicking submit", action="click", target_id=1)
+    assert needs_confirmation(submit, _obs_with("Submit")) is True
+    assert needs_confirmation(Action(thought="x", action="press", text="delete")) is True
     assert needs_confirmation(Action(thought="Open menu", action="click")) is False
+    # Routine wording in the planner's thought does not trigger the gate.
+    search = Action(thought="Submit the search", action="click", target_id=1)
+    assert needs_confirmation(search, _obs_with("Search")) is False
+
+
+def test_yes_no_parsing() -> None:
+    """Only a clear yes confirms; any no-word cancels."""
+    assert is_yes("Yes.") is True
+    assert is_yes("yeah go ahead") is True
+    assert is_yes("No.") is False
+    assert is_yes("yes, no wait") is False
+    assert is_yes("") is False
+
+
+def test_prompt_names_the_button() -> None:
+    """The spoken question names the button about to be pressed."""
+    submit = Action(thought="Clicking submit", action="click", target_id=1)
+    assert build_prompt(submit, _obs_with("Submit")) == (
+        "Do you want me to press Submit? Say yes or no."
+    )
 
 
 def test_confirm_with_user_no_reply(monkeypatch) -> None:
@@ -86,7 +118,7 @@ def test_graph_ends_when_confirmation_denied(monkeypatch, tmp_path) -> None:
     monkeypatch.setattr(graph, "confirm_with_user", lambda _prompt: False)
     monkeypatch.setattr(graph, "log_action", lambda *_args: None)
     monkeypatch.setattr(graph, "execute", lambda *_args: (_ for _ in ()).throw(AssertionError()))
-    monkeypatch.setattr(graph, "speak", lambda _text: None)
+    monkeypatch.setattr(graph, "speak", lambda *_args, **_kwargs: None)
 
     initial = {
         "goal": "Delete files",
@@ -101,7 +133,7 @@ def test_graph_ends_when_confirmation_denied(monkeypatch, tmp_path) -> None:
 
     final = graph.agent_graph.invoke(initial)
 
-    assert final["status"] == "failed"
+    assert final["status"] == "cancelled"
     assert final["step_count"] == 0
 
 

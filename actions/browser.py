@@ -25,6 +25,8 @@ class BrowserSession:
         self.context = self._playwright.chromium.launch_persistent_context(
             str(profile_path),
             headless=False,
+            args=["--start-maximized"],
+            no_viewport=True,
         )
         self.page = self.context.pages[0] if self.context.pages else self.context.new_page()
         return self.page

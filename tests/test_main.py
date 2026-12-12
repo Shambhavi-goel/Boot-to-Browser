@@ -11,13 +11,20 @@ def test_text_mode_runs_task_and_speaks_status(monkeypatch: pytest.MonkeyPatch) 
     """The --text flag runs one task without starting voice hardware."""
     spoken: list[str] = []
     monkeypatch.setattr(main, "run_task", lambda goal: {"status": "done", "steps": 1})
-    monkeypatch.setattr(main, "speak", lambda text: spoken.append(text))
-    monkeypatch.setattr(main, "summarize_for_speech", lambda _n: "One step completed")
+    monkeypatch.setattr(main, "speak", lambda text, **_kwargs: spoken.append(text))
     monkeypatch.setattr(sys, "argv", ["main.py", "--text", "Open browser"])
 
     main.main()
 
-    assert spoken == ["Done", "One step completed"]
+    assert spoken == ["Done."]
+
+
+def test_status_messages() -> None:
+    """End-of-task messages speak answers, questions and cancellations."""
+    assert main._status_message({"status": "done", "message": "It is sunny."}) == "It is sunny."
+    assert main._status_message({"status": "cancelled"}) == "Okay, I cancelled that."
+    assert main._status_message({"status": "needs_user", "message": "Sign in?"}) == "Sign in?"
+    assert main._status_message({"status": "failed"}).startswith("I'm stuck")
 
 
 def test_voice_loop_handles_exit(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -28,9 +35,8 @@ def test_voice_loop_handles_exit(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(main, "start_killswitch", lambda: started.append("started"))
     monkeypatch.setattr(main, "stop_killswitch", lambda: stopped.append("stopped"))
-    monkeypatch.setattr(main, "play_chime", lambda: None)
     monkeypatch.setattr(main, "listen_push_to_talk", lambda _key: "quit")
-    monkeypatch.setattr(main, "speak", lambda text: spoken.append(text))
+    monkeypatch.setattr(main, "speak", lambda text, **_kwargs: spoken.append(text))
     monkeypatch.setattr("startup.boot.run_boot_sequence", lambda: main.speak("Co-pilot ready"))
     monkeypatch.setattr(sys, "argv", ["main.py"])
 
@@ -48,10 +54,11 @@ def test_voice_loop_handles_task_exception(monkeypatch: pytest.MonkeyPatch) -> N
 
     monkeypatch.setattr(main, "start_killswitch", lambda: None)
     monkeypatch.setattr(main, "stop_killswitch", lambda: None)
-    monkeypatch.setattr(main, "play_chime", lambda: None)
     monkeypatch.setattr(main, "listen_push_to_talk", lambda _key: next(transcripts))
-    monkeypatch.setattr(main, "run_task", lambda _goal: (_ for _ in ()).throw(RuntimeError("failed")))
-    monkeypatch.setattr(main, "speak", lambda text: spoken.append(text))
+    monkeypatch.setattr(
+        main, "run_task", lambda _goal: (_ for _ in ()).throw(RuntimeError("failed"))
+    )
+    monkeypatch.setattr(main, "speak", lambda text, **_kwargs: spoken.append(text))
     monkeypatch.setattr(
         "startup.boot.run_boot_sequence",
         lambda: main.speak("Co-pilot ready"),
