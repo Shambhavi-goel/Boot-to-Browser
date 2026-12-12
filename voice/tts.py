@@ -37,6 +37,9 @@ def _ensure_mixer() -> object:
 
 def _play_file(path: str) -> bool:
     """Play an audio file until completion or stop request."""
+    # Stop may have been pressed while the audio was still being downloaded.
+    if _stop_requested.is_set():
+        return False
     pygame = _ensure_mixer()
     try:
         pygame.mixer.music.load(path)
@@ -134,7 +137,7 @@ def _speak_now(text: str) -> None:
         _play_file(str(mp3_path))
     elif wav_path.is_file() or _piper_speech(text, wav_path):
         _play_file(str(wav_path))
-    else:
+    elif not _stop_requested.is_set():
         _pyttsx3_speech(text)
 
 

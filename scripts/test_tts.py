@@ -63,6 +63,9 @@ def main() -> None:
     )
 
     # 3. Stop test: start a long paragraph, press "stop" after 2 s, time how fast it goes quiet.
+    # Download the paragraph first, so Stop lands while it is actually playing (Stop
+    # during a download already plays nothing; the download just finishes silently).
+    tts._edge_speech(PARAGRAPH, tts._cache_path(PARAGRAPH, ".mp3"))
     tts.speak(PARAGRAPH, blocking=False)
     tts.speak("You should NOT hear this queued sentence.", blocking=False)
     time.sleep(2)

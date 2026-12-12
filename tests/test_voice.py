@@ -119,3 +119,17 @@ def test_stop_speaking_releases_blocked_speakers(monkeypatch: pytest.MonkeyPatch
     waiter.join(timeout=3)
 
     assert not waiter.is_alive()
+
+
+def test_audio_downloaded_after_stop_is_not_played(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Stop pressed during the Edge TTS download: the file must not start playing."""
+    from voice import tts
+
+    played: list[str] = []
+    monkeypatch.setattr(tts, "_ensure_mixer", lambda: played.append("mixer"))
+    tts._stop_requested.set()
+    try:
+        assert tts._play_file("anything.mp3") is False
+    finally:
+        tts._stop_requested.clear()
+    assert played == []
