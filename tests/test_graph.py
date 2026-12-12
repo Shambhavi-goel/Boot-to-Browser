@@ -47,7 +47,8 @@ def test_happy_path(monkeypatch, tmp_path) -> None:
         ),
     )
     monkeypatch.setattr(graph, "execute", lambda _action, _obs: True)
-    monkeypatch.setattr(graph, "speak", lambda _text: None)
+    monkeypatch.setattr(graph, "speak", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(graph, "SETTLE_SECONDS", 0)
 
     final = graph.agent_graph.invoke(_initial_state())
 
@@ -73,7 +74,8 @@ def test_retry_then_fail(monkeypatch, tmp_path) -> None:
     )
     monkeypatch.setattr(graph, "execute", lambda _action, _obs: True)
     monkeypatch.setattr(graph, "screen_changed", lambda _before, _after: False)
-    monkeypatch.setattr(graph, "speak", lambda _text: None)
+    monkeypatch.setattr(graph, "speak", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(graph, "SETTLE_SECONDS", 0)
 
     final = graph.agent_graph.invoke(_initial_state())
 
@@ -97,7 +99,8 @@ def test_step_cap(monkeypatch, tmp_path) -> None:
     )
     monkeypatch.setattr(graph, "execute", lambda _action, _obs: True)
     monkeypatch.setattr(graph, "screen_changed", lambda _before, _after: True)
-    monkeypatch.setattr(graph, "speak", lambda _text: None)
+    monkeypatch.setattr(graph, "speak", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(graph, "SETTLE_SECONDS", 0)
     monkeypatch.setattr(graph, "MAX_STEPS", 1)
 
     final = graph.agent_graph.invoke(_initial_state())
@@ -111,7 +114,8 @@ def test_abort(monkeypatch, tmp_path) -> None:
     reset_abort()
     observation = _observation(tmp_path)
     monkeypatch.setattr(graph, "observe", lambda: observation)
-    monkeypatch.setattr(graph, "speak", lambda _text: None)
+    monkeypatch.setattr(graph, "speak", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(graph, "SETTLE_SECONDS", 0)
     trigger_abort()
 
     final = graph.agent_graph.invoke(_initial_state())
@@ -119,3 +123,48 @@ def test_abort(monkeypatch, tmp_path) -> None:
     assert final["status"] == "aborted"
     assert final["step_count"] == 0
     reset_abort()
+
+
+def test_done_returns_spoken_answer(monkeypatch, tmp_path) -> None:
+    """A done action with text ends the task and carries the answer to speak."""
+    reset_abort()
+    observation = _observation(tmp_path)
+    monkeypatch.setattr(graph, "observe", lambda: observation)
+    monkeypatch.setattr(
+        graph,
+        "plan",
+        lambda _goal, _obs, _history: Action(
+            thought="Reading the answer",
+            action="done",
+            text="Chandrayaan 3 landed on the Moon in 2023.",
+        ),
+    )
+    monkeypatch.setattr(graph, "execute", lambda *_args: (_ for _ in ()).throw(AssertionError()))
+    monkeypatch.setattr(graph, "speak", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(graph, "log_action", lambda *_args: None)
+
+    final = graph.agent_graph.invoke(_initial_state())
+
+    assert final["status"] == "done"
+    assert final["final_message"].startswith("Chandrayaan 3")
+
+
+def test_ask_user_stops_and_asks(monkeypatch, tmp_path) -> None:
+    """ask_user ends the loop with the planner's question instead of looping."""
+    reset_abort()
+    observation = _observation(tmp_path)
+    monkeypatch.setattr(graph, "observe", lambda: observation)
+    monkeypatch.setattr(
+        graph,
+        "plan",
+        lambda _goal, _obs, _history: Action(
+            thought="Login needed", action="ask_user", text="Please sign in first."
+        ),
+    )
+    monkeypatch.setattr(graph, "speak", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(graph, "log_action", lambda *_args: None)
+
+    final = graph.agent_graph.invoke(_initial_state())
+
+    assert final["status"] == "needs_user"
+    assert final["final_message"] == "Please sign in first."
