@@ -93,3 +93,29 @@ def test_stop_speaking_halts_playback(monkeypatch: pytest.MonkeyPatch) -> None:
     tts.stop_speaking()
 
     assert set(stopped) == {"pygame", "pyttsx3"}
+
+
+def test_stop_speaking_releases_blocked_speakers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A thread waiting on queued speech is released when the kill switch fires."""
+    import threading
+    import time
+
+    import voice.tts as tts
+
+    def slow_speak(_text: str) -> None:
+        for _ in range(50):
+            if tts._stop_requested.is_set():
+                return
+            time.sleep(0.02)
+
+    monkeypatch.setattr(tts, "_speak_now", slow_speak)
+    monkeypatch.setattr(tts, "_ensure_mixer", lambda: (_ for _ in ()).throw(RuntimeError()))
+
+    tts.speak("first", blocking=False)
+    waiter = threading.Thread(target=lambda: tts.speak("queued"), daemon=True)
+    waiter.start()
+    time.sleep(0.1)
+    tts.stop_speaking()
+    waiter.join(timeout=3)
+
+    assert not waiter.is_alive()
