@@ -78,19 +78,45 @@ def _announce(result: dict[str, object]) -> None:
         speak(message)
 
 
+def _run_text_mode(goal: str, open_browser: bool = True) -> None:
+    """Run one typed goal. Opens the co-pilot browser first so the agent does not act
+    on the PowerShell window, and enables Ctrl+Shift+X like voice mode."""
+    start_killswitch(listen_for_voice=False)
+    browser = None
+    try:
+        if open_browser:
+            from startup.boot import run_boot_sequence
+
+            browser = run_boot_sequence(announce=False)
+        _announce(run_task(goal))
+        if browser is not None:
+            input("Press Enter here to close the co-pilot browser...")
+    except Exception:
+        logger.exception("Text task failed")
+        speak("Sorry, that task failed")
+    finally:
+        stop_killswitch()
+        if browser is not None:
+            try:
+                browser.close()
+            except Exception:
+                logger.exception("Could not close the browser")
+
+
 def main() -> None:
     """Run one text goal or start the voice command loop."""
     parser = argparse.ArgumentParser(description="Boot-to-Browser agent")
     parser.add_argument("--text", help="Run one typed goal and exit")
+    parser.add_argument(
+        "--no-browser",
+        action="store_true",
+        help="with --text: act on the current screen instead of opening the co-pilot browser",
+    )
     args = parser.parse_args()
     setup_logging()
 
     if args.text:
-        try:
-            _announce(run_task(args.text))
-        except Exception:
-            logger.exception("Text task failed")
-            speak("Sorry, that task failed")
+        _run_text_mode(args.text, open_browser=not args.no_browser)
         return
 
     start_killswitch()

@@ -12,7 +12,9 @@ def test_text_mode_runs_task_and_speaks_status(monkeypatch: pytest.MonkeyPatch) 
     spoken: list[str] = []
     monkeypatch.setattr(main, "run_task", lambda goal: {"status": "done", "steps": 1})
     monkeypatch.setattr(main, "speak", lambda text, **_kwargs: spoken.append(text))
-    monkeypatch.setattr(sys, "argv", ["main.py", "--text", "Open browser"])
+    monkeypatch.setattr(main, "start_killswitch", lambda **_kwargs: None)
+    monkeypatch.setattr(main, "stop_killswitch", lambda: None)
+    monkeypatch.setattr(sys, "argv", ["main.py", "--text", "Open browser", "--no-browser"])
 
     main.main()
 

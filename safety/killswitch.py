@@ -80,11 +80,11 @@ def _spoken_stop_listener() -> None:
             time.sleep(1)
 
 
-def start_killswitch() -> None:
-    """Start the keyboard hotkey and optional spoken-stop listener."""
+def start_killswitch(listen_for_voice: bool = True) -> None:
+    """Start the Ctrl+Shift+X hotkey and (optionally) the spoken-stop listener."""
     global _hotkey_handle, _listener_thread, _listening
 
-    if not _listening:
+    if listen_for_voice and not _listening:
         _listening = True
         _listener_stop.clear()
         _listener_thread = Thread(target=_spoken_stop_listener, daemon=True)
