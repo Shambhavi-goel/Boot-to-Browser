@@ -2,11 +2,8 @@ faster-whisper
 sounddevice
 webrtcvad-wheels
 edge-tts
-piper-tts
-openwakeword
 mss
 opencv-python
-ultralytics
 rapidocr-onnxruntime
 pyautogui
 playwright
@@ -14,9 +11,10 @@ langgraph
 pydantic
 python-dotenv
 keyboard
-google-generativeai
+google-genai
 pillow
 numpy
+pyyaml
 pytest
 ruff
 pyttsx3
